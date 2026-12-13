@@ -1,0 +1,166 @@
+# Build one image for the harness services. Only the runner gets Codex credentials
+# and its private Codex home; only Telegram gets the Telegram bot token.
+
+x-harness: &harness
+  build: .
+  image: neural-agent
+  restart: unless-stopped
+  environment: &harness-env
+    TZ: ${TZ:-UTC}
+  volumes:
+    - harness-data:/app/data
+
+services:
+  
+  runner:
+    build: .
+    image: neural-agent
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c", "umask 002 && mkdir -p \"$$CODEX_HOME\" && exec \"$$@\"", "--"]
+    command: ["uv", "run", "runner.py"]
+    environment:
+      RUNNER_HOST: 0.0.0.0
+      HOME: /app/data/agent-home
+      CODEX_HOME: /app/data/agent-home/.codex
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      SITES_URL: ${SITES_URL:-http://127.0.0.1:8080}
+      SECRETS_URL: ${SECRETS_URL:-http://127.0.0.1:8081}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./agent:/app/agent
+      - ./agent/AGENTS.md:/app/agent/AGENTS.md:ro
+      - ./agent/.agents:/app/agent/.agents:ro
+      - agent-home:/app/data/agent-home
+      - workspace-git:/app/data/workspace.git
+      - agent-secrets:/run/agent-secrets:ro
+    group_add:
+      - "${AGENT_HOST_GID:-20}"
+    # Codex starts its own Bubblewrap sandbox inside this container. Docker's
+    # default seccomp/AppArmor profiles block Bubblewrap's namespace setup.
+    # Keep these permissions scoped to the isolated runner service.
+    cap_add:
+      - SYS_ADMIN
+      - SYS_CHROOT
+      - SETUID
+      - SETGID
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+    networks:
+      - agent-net
+    depends_on:
+      mcp:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9000), 2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+
+  worker:
+    <<: *harness
+    command: ["uv", "run", "worker.py"]
+    environment:
+      <<: *harness-env
+      RUNNER: runner:9000
+      MCP_URL: http://mcp:8001/mcp
+      CODEX_MODEL: ${CODEX_MODEL:-}
+    volumes:
+      - harness-data:/app/data
+      - ./agent:/app/agent
+      - ./agent/AGENTS.md:/app/agent/AGENTS.md:ro
+      - agent-secrets:/run/agent-secrets:ro  
+      - ./agent/.agents:/app/agent/.agents:ro
+      - workspace-git:/app/data/workspace.git
+    group_add:
+      - "${AGENT_HOST_GID:-20}"
+    networks:
+      - agent-net
+    depends_on:
+      runner:
+        condition: service_healthy
+      mcp:
+        condition: service_healthy
+
+  mcp:
+    <<: *harness
+    command: ["uv", "run", "harness_mcp.py"]
+    environment:
+      <<: *harness-env
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8001
+    networks:
+      - agent-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8001), 2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  scheduler:
+    <<: *harness
+    command: ["uv", "run", "scheduler.py"]
+
+  telegram:
+    <<: *harness
+    command: ["uv", "run", "telegram.py"]
+    environment:
+      <<: *harness-env
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - harness-data:/app/data
+      - agent-secrets:/run/agent-secrets:ro      
+      - ./agent/uploads:/app/agent/uploads   # files you send go here, for the agent to read
+
+  console:
+    <<: *harness
+    command: ["uv", "run", "console.py"]
+
+  sites:
+    build: .
+    image: neural-agent
+    restart: unless-stopped
+    command: ["uv", "run", "sites.py"]
+    environment:
+      SITES_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./agent/sites:/app/agent/sites:ro
+
+  # The secrets page (see secrets_page.py): the only service that writes them.
+  secrets:
+    image: neural-agent
+    restart: unless-stopped
+    command: python secrets_page.py
+    environment:
+      SECRETS_HOST: 0.0.0.0
+    ports:
+      - 127.0.0.1:8081:8081
+    volumes:
+      - agent-secrets:/run/agent-secrets
+
+
+  # One-time GitHub App setup. Starts only when explicitly selected with
+  # `docker compose --profile setup run --rm --service-ports github-setup`.
+  github-setup:
+    <<: *harness
+    profiles: [setup]
+    restart: "no"
+    command: ["uv", "run", "github.py"]
+    environment:
+      <<: *harness-env
+      SETUP_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:8090:8090"
+
+volumes:
+  harness-data:
+  agent-home:
+  workspace-git:
+  agent-secrets:
+
+networks:
+  agent-net:

@@ -1,0 +1,40 @@
+planner/
+DESIGN.md
+
+# python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+*.log
+
+# instance data and secrets: never committed
+.env
+.env.*
+!.env.example
+.envrc
+/secrets/
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# credentials and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+.aws/
+.ssh/
+.codex/
+
+# The agent's generated private websites are instance data.
+agent/sites/
+
+# The agent's persistent personal memory is private instance data.
+agent/memory/
+agent/uploads/
+agent/history/
+
+# macOS Finder metadata
+.DS_Store

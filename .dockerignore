@@ -1,0 +1,32 @@
+# Secrets and instance state never go into the image.
+.env
+.env.*
+!.env.example
+.envrc
+secrets/
+data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.pem
+*.key
+*.p12
+*.pfx
+.aws/
+.ssh/
+.codex/
+.DS_Store
+# The workspace is mounted at runtime; only its committed files are baked in.
+agent/memory/
+agent/sites/
+agent/uploads/
+agent/history/
+.venv/
+**/__pycache__/
+*.py[cod]
+.git/
+.jj/
+planner/
+DESIGN.md
+**/__pycache__/
